@@ -1,0 +1,23 @@
+# Environment files & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*
+*secret*
+
+# n8n local data, exports & test outputs
+.n8n/
+*.log
+coverage/
+test-results/
+tmp/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

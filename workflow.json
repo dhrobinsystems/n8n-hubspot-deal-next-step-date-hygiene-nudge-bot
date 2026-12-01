@@ -1,0 +1,345 @@
+{
+  "name": "n8n-hubspot-deal-next-step-date-hygiene-nudge-bot",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111101",
+      "name": "Weekday Morning Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const env = (typeof $env === 'object' && $env) ? $env : {};\nconst inputItem = ($input.first() && $input.first().json) ? $input.first().json : {};\n\nconst parseBool = (val, fallback) => {\n  if (typeof val === 'boolean') return val;\n  if (typeof val === 'string') {\n    const cleaned = val.trim().toLowerCase();\n    if (['true', '1', 'yes', 'y'].includes(cleaned)) return true;\n    if (['false', '0', 'no', 'n'].includes(cleaned)) return false;\n  }\n  return fallback;\n};\n\nconst parseList = (val, fallback) => {\n  if (Array.isArray(val)) return val.map((s) => String(s).trim()).filter(Boolean);\n  if (typeof val === 'string' && val.trim()) {\n    return val.split(',').map((s) => s.trim()).filter(Boolean);\n  }\n  return fallback;\n};\n\nconst parseIntSafe = (val, fallback, minVal, maxVal) => {\n  const n = Number.parseInt(String(val ?? ''), 10);\n  if (Number.isNaN(n)) return fallback;\n  if (typeof minVal === 'number' && n < minVal) return minVal;\n  if (typeof maxVal === 'number' && n > maxVal) return maxVal;\n  return n;\n};\n\nconst dryRun = parseBool(inputItem.dryRun ?? env.DRY_RUN, true);\nconst failClosedOnEmptyConfig = parseBool(inputItem.failClosedOnEmptyConfig ?? env.FAIL_CLOSED_ON_EMPTY_CONFIG, true);\nconst timezone = String(inputItem.timezone || env.APP_TIMEZONE || 'UTC').trim() || 'UTC';\nconst hubspotPortalId = String(inputItem.hubspotPortalId || env.HUBSPOT_PORTAL_ID || 'YOUR_PORTAL_ID').trim();\nconst fallbackSlackChannel = String(inputItem.fallbackSlackChannel || env.SLACK_FALLBACK_CHANNEL || 'YOUR_SLACK_CHANNEL_NAME').trim();\nconst testPrefix = String(inputItem.testPrefix || env.TEST_RECORD_PREFIX || 'zzz_TEST_').trim();\nconst includeTestRecords = parseBool(inputItem.includeTestRecords ?? env.INCLUDE_TEST_RECORDS, false);\n\nconst openStageIds = parseList(\n  inputItem.openStageIds ?? env.HUBSPOT_OPEN_STAGE_IDS,\n  ['appointmentscheduled', 'qualifiedtobuy', 'presentationscheduled', 'decisionmakerboughtin', 'contractsent']\n);\n\nconst excludedPipelineIds = parseList(\n  inputItem.excludedPipelineIds ?? env.HUBSPOT_EXCLUDED_PIPELINE_IDS,\n  []\n);\n\nconst maxDealsPerRun = parseIntSafe(inputItem.maxDealsPerRun ?? env.MAX_DEALS_PER_RUN, 500, 1, 5000);\nconst maxItemsPerDigest = parseIntSafe(inputItem.maxItemsPerDigest ?? env.MAX_ITEMS_PER_DIGEST, 12, 1, 50);\nconst httpMaxRetries = parseIntSafe(inputItem.httpMaxRetries ?? env.HTTP_MAX_RETRIES, 4, 0, 8);\nconst retryBaseDelayMs = parseIntSafe(inputItem.retryBaseDelayMs ?? env.RETRY_BASE_DELAY_MS, 1000, 100, 30000);\nconst httpTimeoutMs = parseIntSafe(inputItem.httpTimeoutMs ?? env.HTTP_TIMEOUT_MS, 15000, 2000, 120000);\nconst slackDelayMs = parseIntSafe(inputItem.slackDelayMs ?? env.SLACK_POST_DELAY_MS, 600, 0, 10000);\n\nlet todayDateStr;\ntry {\n  const parts = new Intl.DateTimeFormat('en-CA', {\n    timeZone: timezone,\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit'\n  }).formatToParts(new Date());\n  const y = parts.find((p) => p.type === 'year')?.value;\n  const m = parts.find((p) => p.type === 'month')?.value;\n  const d = parts.find((p) => p.type === 'day')?.value;\n  todayDateStr = `${y}-${m}-${d}`;\n} catch (_err) {\n  todayDateStr = new Date().toISOString().slice(0, 10);\n}\n\nconst runId = `run_${todayDateStr.replace(/-/g, '')}_${Date.now()}`;\nconst validationErrors = [];\nif (failClosedOnEmptyConfig && openStageIds.length === 0) {\n  validationErrors.push('HUBSPOT_OPEN_STAGE_IDS is empty and FAIL_CLOSED_ON_EMPTY_CONFIG is true.');\n}\n\nreturn [\n  {\n    json: {\n      runId,\n      triggeredAt: new Date().toISOString(),\n      todayDateStr,\n      timezone,\n      dryRun,\n      failClosedOnEmptyConfig,\n      hubspotPortalId,\n      fallbackSlackChannel,\n      testPrefix,\n      includeTestRecords,\n      openStageIds,\n      excludedPipelineIds,\n      maxDealsPerRun,\n      maxItemsPerDigest,\n      httpMaxRetries,\n      retryBaseDelayMs,\n      httpTimeoutMs,\n      slackDelayMs,\n      configValid: validationErrors.length === 0,\n      validationErrors\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111102",
+      "name": "Normalize Config and Guardrails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.configValid }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111103",
+      "name": "Check Config Guardrail",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = ($input.first() && $input.first().json) ? $input.first().json : {};\nreturn [\n  {\n    json: {\n      status: 'HALTED_CONFIG_INVALID',\n      runId: cfg.runId || 'unknown_run',\n      triggeredAt: cfg.triggeredAt || new Date().toISOString(),\n      dryRun: cfg.dryRun ?? true,\n      validationErrors: cfg.validationErrors || ['Configuration check failed.'],\n      message: 'Workflow halted fail-closed prior to CRM or Slack calls.'\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111104",
+      "name": "Halt on Invalid Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = ($input.first() && $input.first().json) ? $input.first().json : {};\nconst env = (typeof $env === 'object' && $env) ? $env : {};\nconst authToken = env.HUBSPOT_PRIVATE_APP_TOKEN || env.HUBSPOT_ACCESS_TOKEN || '';\n\nif (!authToken) {\n  throw new Error('Missing HUBSPOT_PRIVATE_APP_TOKEN (or HUBSPOT_ACCESS_TOKEN) in environment.');\n}\n\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\nasync function hubspotRequest(method, path, body) {\n  const url = `https://api.hubapi.com${path}`;\n  let attempt = 0;\n  const maxRetries = cfg.httpMaxRetries ?? 4;\n  const baseDelay = cfg.retryBaseDelayMs ?? 1000;\n  const timeoutMs = cfg.httpTimeoutMs ?? 15000;\n\n  while (true) {\n    attempt += 1;\n    const controller = new AbortController();\n    const timer = setTimeout(() => controller.abort(), timeoutMs);\n\n    try {\n      const response = await fetch(url, {\n        method,\n        headers: {\n          Authorization: `Bearer ${authToken}`,\n          'Content-Type': 'application/json',\n          Accept: 'application/json'\n        },\n        body: body ? JSON.stringify(body) : undefined,\n        signal: controller.signal\n      });\n      clearTimeout(timer);\n\n      if (response.status === 429 || (response.status >= 500 && response.status < 600)) {\n        if (attempt > maxRetries) {\n          const errText = await response.text();\n          throw new Error(`HubSpot ${response.status} after ${attempt} attempts on ${path}: ${errText.slice(0, 300)}`);\n        }\n        const retryAfterHeader = response.headers.get('retry-after');\n        let waitMs = baseDelay * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250);\n        if (retryAfterHeader) {\n          const parsedSec = Number(retryAfterHeader);\n          if (!Number.isNaN(parsedSec) && parsedSec > 0) {\n            waitMs = parsedSec * 1000;\n          }\n        }\n        await sleep(waitMs);\n        continue;\n      }\n\n      if (!response.ok) {\n        const errText = await response.text();\n        throw new Error(`HubSpot HTTP ${response.status} on ${path}: ${errText.slice(0, 400)}`);\n      }\n\n      return await response.json();\n    } catch (err) {\n      clearTimeout(timer);\n      if (attempt > maxRetries) {\n        throw new Error(`HubSpot request failed on ${path} after ${attempt} attempts: ${err.message}`);\n      }\n      const backoff = baseDelay * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250);\n      await sleep(backoff);\n    }\n  }\n}\n\nconst ownersById = {};\nlet ownerAfter = undefined;\nlet ownerPages = 0;\nwhile (ownerPages < 20) {\n  ownerPages += 1;\n  const query = new URLSearchParams({ limit: '100', archived: 'false' });\n  if (ownerAfter) query.set('after', ownerAfter);\n  const ownersResp = await hubspotRequest('GET', `/crm/v3/owners?${query.toString()}`, null);\n  for (const owner of ownersResp.results || []) {\n    const fullName = [owner.firstName, owner.lastName].filter(Boolean).join(' ').trim() || owner.email || `Owner ${owner.id}`;\n    ownersById[String(owner.id)] = {\n      ownerId: String(owner.id),\n      name: fullName,\n      email: String(owner.email || '').trim().toLowerCase()\n    };\n  }\n  const nextAfter = ownersResp.paging?.next?.after;\n  if (!nextAfter) break;\n  ownerAfter = nextAfter;\n}\n\nconst deals = [];\nlet afterCursor = undefined;\nlet pageCount = 0;\nconst maxDeals = cfg.maxDealsPerRun || 500;\nconst openStages = cfg.openStageIds || [];\n\nconst filterGroups = openStages.map((stageId) => ({\n  filters: [\n    {\n      propertyName: 'dealstage',\n      operator: 'EQ',\n      value: stageId\n    }\n  ]\n}));\n\nwhile (deals.length < maxDeals && pageCount < 50) {\n  pageCount += 1;\n  const batchLimit = Math.min(100, maxDeals - deals.length);\n  const searchBody = {\n    filterGroups,\n    properties: [\n      'dealname',\n      'amount',\n      'dealstage',\n      'pipeline',\n      'hubspot_owner_id',\n      'hs_next_step',\n      'notes_next_step_due_date',\n      'closedate',\n      'hs_lastmodifieddate'\n    ],\n    limit: batchLimit\n  };\n  if (afterCursor) {\n    searchBody.after = afterCursor;\n  }\n\n  const searchResp = await hubspotRequest('POST', '/crm/v3/objects/deals/search', searchBody);\n  const batch = searchResp.results || [];\n  for (const d of batch) {\n    deals.push(d);\n    if (deals.length >= maxDeals) break;\n  }\n  const nextCursor = searchResp.paging?.next?.after;\n  if (!nextCursor || deals.length >= maxDeals) break;\n  afterCursor = nextCursor;\n}\n\nreturn [\n  {\n    json: {\n      config: cfg,\n      ownersById,\n      deals,\n      fetchMeta: {\n        ownerCount: Object.keys(ownersById).length,\n        dealPagesFetched: pageCount,\n        dealsFetched: deals.length,\n        cappedAtMaxDeals: deals.length >= maxDeals\n      }\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111105",
+      "name": "Fetch HubSpot Deals and Owners",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = ($input.first() && $input.first().json) ? $input.first().json : {};\nconst env = (typeof $env === 'object' && $env) ? $env : {};\nconst cfg = payload.config || {};\nconst ownersById = payload.ownersById || {};\nconst deals = Array.isArray(payload.deals) ? payload.deals : [];\n\nconst todayStr = cfg.todayDateStr || new Date().toISOString().slice(0, 10);\nconst excludedPipelines = new Set((cfg.excludedPipelineIds || []).map(String));\nconst testPrefix = String(cfg.testPrefix || 'zzz_TEST_');\nconst includeTestRecords = Boolean(cfg.includeTestRecords);\nconst maxItemsPerDigest = cfg.maxItemsPerDigest || 12;\nconst portalId = cfg.hubspotPortalId || 'YOUR_PORTAL_ID';\nconst fallbackChannel = cfg.fallbackSlackChannel || 'YOUR_SLACK_CHANNEL_NAME';\n\nlet slackUserMap = {};\nif (env.SLACK_OWNER_USER_ID_MAP) {\n  try {\n    const parsed = JSON.parse(env.SLACK_OWNER_USER_ID_MAP);\n    if (parsed && typeof parsed === 'object') {\n      slackUserMap = Object.fromEntries(\n        Object.entries(parsed).map(([k, v]) => [String(k).trim().toLowerCase(), String(v).trim()])\n      );\n    }\n  } catch (_e) {\n    slackUserMap = {};\n  }\n}\n\nfunction normalizeDateToYmd(rawVal, tz) {\n  if (rawVal === null || rawVal === undefined) return null;\n  const str = String(rawVal).trim();\n  if (!str) return null;\n\n  const ymdMatch = str.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n  if (ymdMatch) return ymdMatch[1];\n\n  if (/^\\d{10,13}$/.test(str)) {\n    const ms = str.length === 10 ? Number(str) * 1000 : Number(str);\n    const dt = new Date(ms);\n    if (!Number.isNaN(dt.getTime())) {\n      try {\n        const parts = new Intl.DateTimeFormat('en-CA', {\n          timeZone: tz || 'UTC',\n          year: 'numeric',\n          month: '2-digit',\n          day: '2-digit'\n        }).formatToParts(dt);\n        const y = parts.find((p) => p.type === 'year')?.value;\n        const m = parts.find((p) => p.type === 'month')?.value;\n        const d = parts.find((p) => p.type === 'day')?.value;\n        return `${y}-${m}-${d}`;\n      } catch (_err) {\n        return dt.toISOString().slice(0, 10);\n      }\n    }\n  }\n\n  const parsed = new Date(str);\n  if (!Number.isNaN(parsed.getTime())) {\n    return parsed.toISOString().slice(0, 10);\n  }\n  return null;\n}\n\nfunction diffDays(dueYmd, refYmd) {\n  const dueMs = Date.parse(`${dueYmd}T00:00:00Z`);\n  const refMs = Date.parse(`${refYmd}T00:00:00Z`);\n  if (Number.isNaN(dueMs) || Number.isNaN(refMs)) return null;\n  return Math.round((refMs - dueMs) / 86400000);\n}\n\nconst skipped = {\n  excludedPipeline: 0,\n  testRecordFiltered: 0,\n  healthyDueDate: 0\n};\n\nconst findings = [];\n\nfor (const deal of deals) {\n  const props = deal.properties || {};\n  const dealId = String(deal.id || '');\n  const dealName = String(props.dealname || `Untitled Deal (${dealId})`).trim();\n  const pipeline = String(props.pipeline || 'default').trim();\n  const stage = String(props.dealstage || 'unknown').trim();\n  const ownerId = String(props.hubspot_owner_id || 'unassigned').trim();\n\n  if (excludedPipelines.has(pipeline)) {\n    skipped.excludedPipeline += 1;\n    continue;\n  }\n\n  if (!includeTestRecords && testPrefix && dealName.startsWith(testPrefix)) {\n    skipped.testRecordFiltered += 1;\n    continue;\n  }\n\n  const rawDueDate = props.notes_next_step_due_date;\n  const normalizedDueDate = normalizeDateToYmd(rawDueDate, cfg.timezone || 'UTC');\n\n  let hygieneStatus = null;\n  let daysPastDue = null;\n\n  if (!normalizedDueDate) {\n    hygieneStatus = 'MISSING_DUE_DATE';\n  } else if (normalizedDueDate < todayStr) {\n    hygieneStatus = 'PAST_DUE';\n    daysPastDue = diffDays(normalizedDueDate, todayStr);\n  } else {\n    skipped.healthyDueDate += 1;\n    continue;\n  }\n\n  const owner = ownersById[ownerId] || {\n    ownerId,\n    name: ownerId === 'unassigned' ? 'Unassigned AE' : `Owner ${ownerId}`,\n    email: ''\n  };\n\n  const amountNum = Number(props.amount);\n  const amountFormatted = !Number.isNaN(amountNum) && props.amount !== undefined && props.amount !== null && String(props.amount).trim() !== ''\n    ? `$${amountNum.toLocaleString('en-US', { maximumFractionDigits: 0 })}`\n    : 'N/A';\n\n  const nextStepSummary = String(props.hs_next_step || '').trim() || '(No next step note recorded)';\n  const dealUrl = `https://app.hubspot.com/contacts/${encodeURIComponent(portalId)}/record/0-3/${encodeURIComponent(dealId)}`;\n\n  findings.push({\n    dealId,\n    dealName,\n    dealUrl,\n    pipeline,\n    stage,\n    ownerId,\n    ownerName: owner.name,\n    ownerEmail: owner.email,\n    amountFormatted,\n    nextStepSummary: nextStepSummary.slice(0, 140),\n    dueDate: normalizedDueDate,\n    hygieneStatus,\n    daysPastDue\n  });\n}\n\nconst groupedByOwner = new Map();\nfor (const item of findings) {\n  const key = item.ownerId;\n  if (!groupedByOwner.has(key)) {\n    groupedByOwner.set(key, {\n      ownerId: item.ownerId,\n      ownerName: item.ownerName,\n      ownerEmail: item.ownerEmail,\n      items: []\n    });\n  }\n  groupedByOwner.get(key).items.push(item);\n}\n\nconst digestItems = [];\nfor (const group of groupedByOwner.values()) {\n  group.items.sort((a, b) => {\n    if (a.hygieneStatus === 'PAST_DUE' && b.hygieneStatus !== 'PAST_DUE') return -1;\n    if (a.hygieneStatus !== 'PAST_DUE' && b.hygieneStatus === 'PAST_DUE') return 1;\n    if (a.hygieneStatus === 'PAST_DUE' && b.hygieneStatus === 'PAST_DUE') {\n      return (b.daysPastDue || 0) - (a.daysPastDue || 0);\n    }\n    return a.dealName.localeCompare(b.dealName);\n  });\n\n  const totalFlagged = group.items.length;\n  const pastDueCount = group.items.filter((i) => i.hygieneStatus === 'PAST_DUE').length;\n  const missingCount = group.items.filter((i) => i.hygieneStatus === 'MISSING_DUE_DATE').length;\n  const visibleItems = group.items.slice(0, maxItemsPerDigest);\n  const overflowCount = Math.max(0, totalFlagged - visibleItems.length);\n\n  const slackUserId = group.ownerEmail ? slackUserMap[group.ownerEmail] : undefined;\n  const mention = slackUserId ? `<@${slackUserId}>` : `*${group.ownerName}*`;\n\n  const bulletLines = visibleItems.map((it) => {\n    const badge = it.hygieneStatus === 'PAST_DUE'\n      ? `Past Due (${it.daysPastDue}d · ${it.dueDate})`\n      : 'Missing Due Date';\n    return `• <${it.dealUrl}|${it.dealName}> — *${badge}* · ${it.amountFormatted} · _Next step:_ ${it.nextStepSummary}`;\n  });\n\n  if (overflowCount > 0) {\n    bulletLines.push(`• _…and ${overflowCount} more flagged deal(s) in HubSpot._`);\n  }\n\n  const digestText = [\n    `:clipboard: *Deal Next-Step Date Hygiene Digest* (${todayStr})`,\n    `Hi ${mention}, you have *${totalFlagged}* open deal(s) needing a Next Step due-date update (*${pastDueCount}* past due, *${missingCount}* missing):`,\n    ...bulletLines\n  ].join('\\n');\n\n  const blocks = [\n    {\n      type: 'section',\n      text: {\n        type: 'mrkdwn',\n        text: `:clipboard: *Deal Next-Step Date Hygiene Digest* (${todayStr})\\nHi ${mention}, you have *${totalFlagged}* open deal(s) needing a Next Step due-date update (*${pastDueCount}* past due, *${missingCount}* missing):`\n      }\n    },\n    {\n      type: 'section',\n      text: {\n        type: 'mrkdwn',\n        text: bulletLines.join('\\n').slice(0, 2950)\n      }\n    }\n  ];\n\n  digestItems.push({\n    runId: cfg.runId,\n    todayDateStr: todayStr,\n    dryRun: cfg.dryRun,\n    slackChannel: fallbackChannel,\n    slackUserId: slackUserId || null,\n    ownerId: group.ownerId,\n    ownerName: group.ownerName,\n    ownerEmail: group.ownerEmail,\n    totalFlagged,\n    pastDueCount,\n    missingCount,\n    overflowCount,\n    digestText,\n    blocks,\n    flaggedDeals: visibleItems\n  });\n}\n\ndigestItems.sort((a, b) => a.ownerName.localeCompare(b.ownerName));\n\nreturn [\n  {\n    json: {\n      hasDigests: digestItems.length > 0,\n      runId: cfg.runId,\n      todayDateStr: todayStr,\n      dryRun: cfg.dryRun,\n      slackDelayMs: cfg.slackDelayMs ?? 600,\n      summary: {\n        totalDealsScanned: deals.length,\n        totalFlaggedDeals: findings.length,\n        totalDigestsToSend: digestItems.length,\n        skipped\n      },\n      digests: digestItems\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111106",
+      "name": "Evaluate Hygiene and Group Per AE",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.hasDigests }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111107",
+      "name": "Any Actionable AE Digests?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        0,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prev = ($input.first() && $input.first().json) ? $input.first().json : {};\nreturn [\n  {\n    json: {\n      status: 'NO_ACTION_REQUIRED',\n      runId: prev.runId || 'unknown_run',\n      todayDateStr: prev.todayDateStr || new Date().toISOString().slice(0, 10),\n      dryRun: prev.dryRun ?? true,\n      summary: prev.summary || {\n        totalDealsScanned: 0,\n        totalFlaggedDeals: 0,\n        totalDigestsToSend: 0\n      },\n      message: 'All evaluated open-stage deals have valid non-past-due Next Step due dates.'\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111108",
+      "name": "Emit Clean Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = ($input.first() && $input.first().json) ? $input.first().json : {};\nconst digests = Array.isArray(payload.digests) ? payload.digests : [];\nconst delayMs = payload.slackDelayMs ?? 600;\n\nreturn digests.map((digest, index) => ({\n  json: {\n    ...digest,\n    digestIndex: index + 1,\n    digestTotal: digests.length,\n    slackDelayMs: delayMs\n  }\n}));"
+      },
+      "id": "11111111-1111-4111-8111-111111111109",
+      "name": "Split Into Per-AE Digest Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.dryRun }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111110",
+      "name": "Is Dry-Run Mode Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        480,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = ($input.first() && $input.first().json) ? $input.first().json : {};\nreturn [\n  {\n    json: {\n      status: 'DRY_RUN_PREVIEW',\n      runId: item.runId,\n      todayDateStr: item.todayDateStr,\n      ownerId: item.ownerId,\n      ownerName: item.ownerName,\n      ownerEmail: item.ownerEmail,\n      targetChannel: item.slackChannel,\n      totalFlagged: item.totalFlagged,\n      pastDueCount: item.pastDueCount,\n      missingCount: item.missingCount,\n      previewText: item.digestText,\n      previewBlocks: item.blocks\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Format Dry-Run Digest Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = ($input.first() && $input.first().json) ? $input.first().json : {};\nconst env = (typeof $env === 'object' && $env) ? $env : {};\nconst botToken = env.SLACK_BOT_TOKEN || '';\n\nif (!botToken) {\n  throw new Error('Missing SLACK_BOT_TOKEN in environment while DRY_RUN is false.');\n}\n\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\nconst delayMs = item.slackDelayMs ?? 600;\nif (delayMs > 0) {\n  await sleep(delayMs);\n}\n\nconst payload = {\n  channel: item.slackChannel || 'YOUR_SLACK_CHANNEL_NAME',\n  text: item.digestText,\n  blocks: item.blocks,\n  unfurl_links: false,\n  unfurl_media: false\n};\n\nlet attempt = 0;\nconst maxRetries = 4;\nlet slackData = null;\n\nwhile (true) {\n  attempt += 1;\n  const controller = new AbortController();\n  const timer = setTimeout(() => controller.abort(), 15000);\n\n  try {\n    const res = await fetch('https://slack.com/api/chat.postMessage', {\n      method: 'POST',\n      headers: {\n        Authorization: `Bearer ${botToken}`,\n        'Content-Type': 'application/json; charset=utf-8'\n      },\n      body: JSON.stringify(payload),\n      signal: controller.signal\n    });\n    clearTimeout(timer);\n\n    if (res.status === 429 || (res.status >= 500 && res.status < 600)) {\n      if (attempt > maxRetries) {\n        throw new Error(`Slack HTTP ${res.status} after ${attempt} attempts`);\n      }\n      const retryAfter = Number(res.headers.get('retry-after') || 2);\n      await sleep(Math.max(1000, retryAfter * 1000) * attempt);\n      continue;\n    }\n\n    const json = await res.json();\n    if (!res.ok || !json.ok) {\n      const apiErr = json.error || `HTTP_${res.status}`;\n      if ((apiErr === 'ratelimited' || apiErr === 'internal_error') && attempt <= maxRetries) {\n        const retryAfter = Number(res.headers.get('retry-after') || 2);\n        await sleep(Math.max(1000, retryAfter * 1000));\n        continue;\n      }\n      throw new Error(`Slack chat.postMessage failed for owner ${item.ownerName}: ${apiErr}`);\n    }\n\n    slackData = json;\n    break;\n  } catch (err) {\n    clearTimeout(timer);\n    if (attempt > maxRetries) {\n      throw err;\n    }\n    await sleep(1000 * Math.pow(2, attempt - 1));\n  }\n}\n\nreturn [\n  {\n    json: {\n      status: 'SENT_TO_SLACK',\n      runId: item.runId,\n      todayDateStr: item.todayDateStr,\n      ownerId: item.ownerId,\n      ownerName: item.ownerName,\n      channel: slackData?.channel || item.slackChannel,\n      ts: slackData?.ts || null,\n      totalFlagged: item.totalFlagged,\n      pastDueCount: item.pastDueCount,\n      missingCount: item.missingCount\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111112",
+      "name": "Post AE Digest to Slack",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map((i) => i.json || {});\nconst sentCount = items.filter((i) => i.status === 'SENT_TO_SLACK').length;\nconst dryRunCount = items.filter((i) => i.status === 'DRY_RUN_PREVIEW').length;\nconst first = items[0] || {};\n\nreturn [\n  {\n    json: {\n      runId: first.runId || 'unknown_run',\n      todayDateStr: first.todayDateStr || new Date().toISOString().slice(0, 10),\n      completedAt: new Date().toISOString(),\n      status: sentCount > 0 ? 'COMPLETED_LIVE' : (dryRunCount > 0 ? 'COMPLETED_DRY_RUN' : (first.status || 'COMPLETED')),\n      digestsProcessed: items.length,\n      sentToSlack: sentCount,\n      dryRunPreviews: dryRunCount\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111113",
+      "name": "Build Run Telemetry Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        40
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Weekday Morning Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Config and Guardrails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Config and Guardrails": {
+      "main": [
+        [
+          {
+            "node": "Check Config Guardrail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Config Guardrail": {
+      "main": [
+        [
+          {
+            "node": "Fetch HubSpot Deals and Owners",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Halt on Invalid Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HubSpot Deals and Owners": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Hygiene and Group Per AE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Hygiene and Group Per AE": {
+      "main": [
+        [
+          {
+            "node": "Any Actionable AE Digests?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Actionable AE Digests?": {
+      "main": [
+        [
+          {
+            "node": "Split Into Per-AE Digest Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Emit Clean Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Into Per-AE Digest Items": {
+      "main": [
+        [
+          {
+            "node": "Is Dry-Run Mode Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Dry-Run Mode Enabled?": {
+      "main": [
+        [
+          {
+            "node": "Format Dry-Run Digest Preview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post AE Digest to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Dry-Run Digest Preview": {
+      "main": [
+        [
+          {
+            "node": "Build Run Telemetry Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post AE Digest to Slack": {
+      "main": [
+        [
+          {
+            "node": "Build Run Telemetry Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "instanceId": "YOUR_N8N_INSTANCE_ID"
+  },
+  "tags": []
+}
