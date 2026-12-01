@@ -47,6 +47,8 @@ Per-deal Slack alerts create notification fatigue, bury high-priority overdue co
 
 ## Architecture & Node Breakdown
 
+![Workflow Overview](./assets/workflow-overview.png)
+
 ### ASCII Flow
 
 ```text
